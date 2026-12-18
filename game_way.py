@@ -1,9 +1,9 @@
 import cv2
 import numpy as np
-import pyautogui
 import pydirectinput
 import time
 import random
+from PIL import ImageGrab
 from env_var import EnvVar
 
 # 移动相关
@@ -12,34 +12,51 @@ MOVE_RIGHT_KEY = "d"  # 右移按键
 MOVE_UP_KEY = "w"  # 上移按键
 MOVE_DOWN_KEY = "s"  # 下移按键
 # 模板与阈值
-TEM1 = ".//template_battle//first_people.png"
+TEM1 = ".//template_battle//battle_re2.jpg"
+BATTLE_RE1 = ".//template_battle//battle_re1.jpg"
 THR1 = 0.8
+# 确认键和取消键
+ENTER = 'j'
+RETURN = 'k'
 
-def capture_screen():
+_TEMPLATE_CACHE = {}
+
+
+def _load_template_gray(template_path):
+    """读取灰度模板并缓存，避免每次检测都从磁盘重读"""
+    template = _TEMPLATE_CACHE.get(template_path)
+    if template is None:
+        template = cv2.imread(template_path, 0)
+        if template is None:
+            raise FileNotFoundError(f"模板文件不存在：{template_path}")
+        _TEMPLATE_CACHE[template_path] = template
+    return template
+
+
+def capture_screen(gray=False):
     """
-    截取全屏并转换为OpenCV的BGR格式
-    :return: BGR格式
+    截取全屏并转换为OpenCV格式
+    :param gray: True 返回灰度图，False 返回BGR格式
+    :return: 灰度或BGR格式
     """
-    screenshot = pyautogui.screenshot()
-    frame = np.array(screenshot)
+    frame = np.array(ImageGrab.grab())
+    if gray:
+        return cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
     return cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
 
 def is_in_battle(battle_template_path=TEM1, match_threshold=THR1):
     """
-    检测是否处于战斗界面，返回布尔值
+    检测是否处于战斗界面，返回布尔值（检测是否和模板匹配）
     :param battle_template_path: 检测路径
     :param match_threshold: 匹配阈值
     :return: True or False
     """
     try:
-        # 读取模板图（灰度模式，减少计算量）
-        template = cv2.imread(battle_template_path, 0)
-        if template is None:
-            raise FileNotFoundError(f"模板文件不存在：{battle_template_path}")
+        # 读取模板图（灰度模式，带缓存）
+        template = _load_template_gray(battle_template_path)
 
-        # 截取屏幕并转为灰度图
-        frame = capture_screen()
-        frame_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        # 直接截取灰度屏幕，避免多余的色彩空间转换
+        frame_gray = capture_screen(gray=True)
 
         # 模板匹配
         result = cv2.matchTemplate(frame_gray, template, cv2.TM_CCOEFF_NORMED)
@@ -73,8 +90,10 @@ def move_once(direction, duration):
     key, text, icon = key_map[direction]
     print(f"{icon} 执行{text}移动，时长 {duration} 秒")
     pydirectinput.keyDown(key)
-    time.sleep(duration)
-    pydirectinput.keyUp(key)
+    try:
+        time.sleep(duration)
+    finally:
+        pydirectinput.keyUp(key)
     time.sleep(0.05)
 
 
@@ -123,6 +142,7 @@ def presskey_times(key, times=1, sleep_time=0.5, outside=False):
         pydirectinput.press(key)
         if outside:
             judgment_out(key)
+        # 点按间的停顿时间
         time.sleep(0.5)
     time.sleep(sleep_time)
 
@@ -161,23 +181,34 @@ def judgment_out(key):
             take_battle(0.2)
             pydirectinput.press("s")
 
-def take_battle(buff_time=3):
+def take_battle(buff_time: float = 3):
     """
     持续战斗
-    :param buff_time: 进入战斗缓冲时间
+    :param buff_time: 等待进入战斗画面的最长时间
     :return:
     """
-    # 进入战斗缓冲时间
-    time.sleep(buff_time)
-    # 1. 战斗检测：遇到战斗等待结束
-    if is_in_battle():
-        print("🔴 战斗中，等待结束...")
-        while is_in_battle():
-            pydirectinput.press("k")
+    # 轮询等待进入战斗画面（最多 buff_time 秒）
+    deadline = time.time() + buff_time
+    in_battle = is_in_battle()
+    while not in_battle and time.time() < deadline:
+        time.sleep(0.1)
+        in_battle = is_in_battle()
+    if not in_battle:
+        return
+    # 战斗检测：遇到战斗等待结束
+    print("🔴 战斗中，等待结束...")
+    try:
+        while True:
+            pydirectinput.keyDown(ENTER)
             time.sleep(0.1)
-        print("🟢 战斗结束，等待返回地图界面...")
-        pydirectinput.press("k", 2)
-        time.sleep(3)
+            if not (is_in_battle() or is_in_battle(BATTLE_RE1)):
+                break
+    finally:
+        pydirectinput.keyUp(ENTER)
+    print("🟢 战斗结束，等待返回地图界面...")
+    pydirectinput.press(ENTER, 2)
+    time.sleep(1)
+        
 
 
 def move_by_files(keys_files, outside=False):
@@ -207,37 +238,143 @@ def encounter_enemy():
         # 随机决定本次循环的第一个移动方向
         # first_dir = random.choice(["left", "right", "up", "down"])
         # first_dir = random.choice(["left", "right"])
-        first_dir = "right"
+        first_dir = "up"
         if first_dir in ["left", "right"]:
             second_dir = "right" if first_dir == "left" else "left"
         else:
             second_dir = "up" if first_dir == "down" else "down"
 
         # 执行：先随机方向，再切换方向
-        move_once(first_dir, 0.5)
-        if not is_in_battle():
-            current_time = time.time()
-            delta_time_no_battle = current_time - no_battle_start_time
-            if delta_time_no_battle > 20:
-                pydirectinput.press("j")
-                pydirectinput.press("k", 5)
-                no_battle_start_time = time.time()
-        else:
-            no_battle_start_time = time.time()
-        take_battle(0.8)
+        move_once(first_dir, 0.2)
+        # if not is_in_battle():
+            # current_time = time.time()
+            # delta_time_no_battle = current_time - no_battle_start_time
+            # if delta_time_no_battle > 60:
+                # pydirectinput.press(RETURN, 1)
+                # no_battle_start_time = time.time()
+        # else:
+            # no_battle_start_time = time.time()
+        take_battle(0.1)
 
-        move_once(second_dir, 0.5)
-        if not is_in_battle():
-            current_time = time.time()
-            delta_time_no_battle = current_time - no_battle_start_time
-            if delta_time_no_battle > 20:
-                pydirectinput.press("k", 4)
-                no_battle_start_time = time.time()
-        else:
-            no_battle_start_time = time.time()
-        take_battle(0.8)
+        move_once(second_dir, 0.2)
+        # if not is_in_battle():
+            # current_time = time.time()
+            # delta_time_no_battle = current_time - no_battle_start_time
+            # if delta_time_no_battle > 60:
+                # pydirectinput.press(RETURN, 1)
+                # no_battle_start_time = time.time()
+        # else:
+            # no_battle_start_time = time.time()
+        take_battle(0.1)
 
+def lure_enemy():
+    """
+    诱敌
+    """
+    pydirectinput.press("k",interval=0.2)
+    pydirectinput.press("d",interval=0.2)
+    pydirectinput.press("s",interval=0.2)
+    pydirectinput.press("j",presses=2,interval=0.2)
+    pydirectinput.press("s",presses=4,interval=0.2)
+    pydirectinput.press("j",interval=0.2)
+    # pydirectinput.press("w",presses=6,interval=0.2) # 犀牛
+    pydirectinput.press("w",presses=7,interval=0.2) # 蜈蚣
+    pydirectinput.press("j",interval=0.2)
+    
+def end_f5():
+    """
+    诱敌战斗返回f5
+    """
+    # 诱敌结束画面
+    while not is_in_battle(".//template_battle//end_battle_re3.jpg"):
+        pydirectinput.keyDown(ENTER)
+    pydirectinput.keyUp(ENTER)
+    # 检查是否有爆出装备
+    pydirectinput.press("k",interval=0.2)
+    pydirectinput.press("w",interval=0.2)
+    pydirectinput.press("a",interval=0.2)
+    pydirectinput.press("j",interval=0.2)
+    # ------ 战车装备 ------ #
+    # pydirectinput.press("d",interval=0.2)
+    # pydirectinput.press("s",presses=3,interval=0.2)
+    # pydirectinput.press("j",interval=0.2)
+    # ------ 人类装备 ------ #
+    pydirectinput.press("s",presses=3,interval=0.2)
+    pydirectinput.press("j",interval=0.2)
+    pydirectinput.press("s",presses=9,interval=0.2)
+    
+    is_equipment = False
+    if is_in_battle(".//template_battle//haveornot1.jpg"):
+        print("没有爆出装备。")
+        start_f5()
+    else:
+        is_equipment = True
+        print("有爆出装备！！！！！！！！！！！！！！！")
+    
+    return is_equipment
+    
+     
+    
+def start_f5():
+    pydirectinput.press("f5",interval=0.2)
+    # 登录画面
+    while True:
+        if is_in_battle(".//template_battle//jiemian_re4.jpg"):
+            time.sleep(0.2)
+            break
+    pydirectinput.press("j",interval=0.2)
+    while True:
+        if is_in_battle(".//template_battle//jiemian_re5.jpg"):
+            time.sleep(0.2)
+            break
+    pydirectinput.press("enter",interval=0.2)
+    pydirectinput.press("esc",interval=0.2)
+    pydirectinput.press("j",interval=0.5)
+    pydirectinput.press("j",interval=0.2)
+    pydirectinput.press("j",interval=0.2)
+    # 进入游戏画面
+    while True:
+        if is_in_battle(".//template_battle//jiemian_re6.jpg"):
+            time.sleep(1)
+            break
+    pydirectinput.press("j",interval=0.2)
 
+def lure_enemy_update(n):
+    """
+    升级
+    """
+    # 开始
+    pydirectinput.press("k",interval=0.2)
+    pydirectinput.press("d",interval=0.2)
+    pydirectinput.press("s",interval=0.2)
+    pydirectinput.press("j",presses=2,interval=0.2)
+    
+    # 循环
+    while n > 0:
+        pydirectinput.press("s",presses=4,interval=0.2)
+        pydirectinput.press("j",interval=0.2)
+        pydirectinput.press("w",presses=8,interval=0.2) # 铁甲龟
+        pydirectinput.press("j",presses=1,interval=0.2)
+        take_battle(0.5)
+        n = n - 1
+    
+    # 修整
+    pydirectinput.press("k",interval=0.2)
+    pydirectinput.press("j",interval=0.2)
+    pydirectinput.press("s",interval=0.2)
+    pydirectinput.press("j",interval=0.2)
+    pydirectinput.press("s",presses=14,interval=0.2)
+    pydirectinput.press("j",interval=0.2)
+    while not is_in_battle(".//template_battle//update_must1.jpg"):
+        pydirectinput.press("j")
+    pydirectinput.press("j",presses=4,interval=0.5)
+    time.sleep(1)
+    pydirectinput.press("j",interval=0.2)
+    while True:
+        if is_in_battle(".//template_battle//update_must1.jpg"):
+            time.sleep(0.2)
+            break
+            
 def test_move():
     """
 	move_once(), move_to_target()调试，通过env_var.txt设置变量
@@ -259,4 +396,16 @@ if __name__ == "__main__":
     print("yidong")
     # move_by_files("move_keys1.txt")
     # move_by_files("move_keys2.txt", True)
-    encounter_enemy()
+    # 刷装备
+    # is_equ = False
+    # while not is_equ:
+        # # move_by_files("move_keys3.txt", False)
+        # lure_enemy()
+        # take_battle(0.5)
+        # is_equ = end_f5()
+    
+    # 诱敌升级
+    while True:
+        lure_enemy_update(12)
+        
+    # encounter_enemy()

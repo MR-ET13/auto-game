@@ -1,0 +1,12 @@
+{
+  // 每项需要 name 和 command；args、cwd、env 为可选项。
+  "configurations": [
+    {
+      "name": "auto",
+      "command": "D:\\ProgramData\\anaconda3\\envs\\auto\\python.exe game_way.py",
+      "args": [],
+      "cwd": ".",
+      "env": {}
+    }
+  ]
+}
