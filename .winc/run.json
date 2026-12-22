@@ -3,7 +3,7 @@
   "configurations": [
     {
       "name": "auto",
-      "command": "D:\\ProgramData\\anaconda3\\envs\\auto\\python.exe game_way.py",
+      "command": "D:\\ProgramData\\anaconda3\\envs\\auto\\python.exe main.py",
       "args": [],
       "cwd": ".",
       "env": {}

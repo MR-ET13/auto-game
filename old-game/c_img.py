@@ -46,7 +46,7 @@ def crop_with_width_window(
 ):
     """
     固定宽度窗口裁剪 + 自定义左右偏移
-    :param image: 输入图片（OpenCV数组）
+    :param image_path: 图片路径
     :param window_width: 裁剪窗口宽度
     :param from_back: False = 从左边（前）为基准
                       True  = 从右边（后）为基准
@@ -56,7 +56,10 @@ def crop_with_width_window(
     :return: 裁剪后的图片
     """
     image = cv2.imread(image_path)
-    h, img_w = image.shape[:2]
+    if image is None:
+        print(f"错误：无法读取图片 {image_path}")
+        return None
+    _, img_w = image.shape[:2]
 
     # 安全判断
     if window_width >= img_w:
@@ -82,10 +85,13 @@ def pad_to_square_centered(image_path):
     """
     将黑底白字图片 对称填充黑色 变成正方形
     左右居中、上下居中，新增区域全是黑色
-    :param image: 输入图片（OpenCV数组）
+    :param image_path: 图片路径
     :return: 正方形图片
     """
     image = cv2.imread(image_path)
+    if image is None:
+        print(f"错误：无法读取图片 {image_path}")
+        return None
     h, w = image.shape[:2]
     max_side = max(h, w)  # 正方形边长 = 宽高中最大的那个
 
